@@ -1,29 +1,65 @@
+from aiocqhttp.exceptions import Error as OneBotError
+from emoji import analyze
+
 from astrbot.api import logger
-from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.star import Context, Star
+from astrbot.api.event import filter
+from astrbot.api.message_components import At, Face, Plain, Reply
+from astrbot.api.star import Star
+from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
+    AiocqhttpMessageEvent,
+)
 
-from .i18n import t
 
+class EmojiReaction(Star):
+    @filter.platform_adapter_type(filter.PlatformAdapterType.AIOCQHTTP)
+    @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
+    async def on_react(self, event: AiocqhttpMessageEvent) -> None:
+        """处理 QQ 群里的 @机器人 /react 指令。"""
+        messages = event.get_messages()
+        bot_id = event.get_self_id()
+        if not any(isinstance(part, At) and str(part.qq) == bot_id for part in messages):
+            return
 
-class MyPlugin(Star):
-    def __init__(self, context: Context):
-        super().__init__(context)
+        # QQ 引用消息时可能附带一段 @ 原作者，直接从文本段读取指令。
+        text = " ".join(part.text for part in messages if isinstance(part, Plain))
+        words = text.split(maxsplit=1)
+        if not words or words[0] != "/react":
+            return
+        event.stop_event()
 
-    async def initialize(self):
-        """Run optional setup after AstrBot creates this plugin."""
+        emoji_ids = [str(part.id) for part in messages if isinstance(part, Face)]
+        if len(words) == 2:
+            for token in analyze(words[1]):
+                char = token.chars.rstrip("\ufe0f")
+                # Unicode 表情使用十进制码点，短 ID 会落入 QQ 内置表情的范围。
+                if len(char) == 1 and ord(char) >= 1000:
+                    emoji_ids.append(str(ord(char)))
+        if not emoji_ids:
+            await event.send(event.plain_result("用法：@机器人 /react 😂👍"))
+            return
 
-    @filter.command("helloworld")
-    async def helloworld(self, event: AstrMessageEvent):
-        """Greet the sender and echo their message."""
-        locale = await self.context.get_locale(event.unified_msg_origin)
-        message = t(
-            "greeting",
-            locale=locale,
-            user_name=event.get_sender_name(),
-            message=event.message_str,
+        message_id = next(
+            (part.id for part in messages if isinstance(part, Reply)),
+            event.message_obj.message_id,
         )
-        logger.info("Received message chain: %s", event.get_messages())
-        yield event.plain_result(message)
+        target_id = int(message_id)
+        failed_count = 0
+        for emoji_id in dict.fromkeys(emoji_ids):
+            try:
+                result = await event.bot.call_action(
+                    "set_msg_emoji_like",
+                    self_id=bot_id,
+                    message_id=target_id,
+                    emoji_id=emoji_id,
+                    set=True,
+                )
+            except OneBotError as exc:
+                logger.warning("QQ 表情回应失败，表情 ID %s：%s", emoji_id, exc)
+            else:
+                if not isinstance(result, dict) or result.get("result") is not False:
+                    continue
+                logger.warning("QQ 拒绝了表情回应，表情 ID %s", emoji_id)
+            failed_count += 1
 
-    async def terminate(self):
-        """Run optional cleanup when AstrBot unloads or disables this plugin."""
+        if failed_count:
+            await event.send(event.plain_result(f"有 {failed_count} 个表情未能贴上。"))
