@@ -57,21 +57,38 @@ class EmojiReaction(Star):
             return
         event.stop_event()
 
-        arguments = messages[index + 1 :]
+        arguments: list[BaseMessageComponent] = [
+            part
+            for part in messages[index + 1 :]
+            if isinstance(part, Face) or (isinstance(part, Plain) and part.text.strip())
+        ]
         if len(words) == 2:
             arguments.insert(0, Plain(words[1]))
-        reply = next((part for part in messages if isinstance(part, Reply)), None)
-        if command == "/emojiid" and reply is not None and reply.chain:
-            arguments.extend(reply.chain)
 
-        reactions = _collect_reactions(arguments, accept_ids=command == "/react")
-        if command == "/emojiid":
-            ids = " ".join(reactions)
-            await event.send(event.plain_result(ids or "没有找到可识别的表情。"))
+        reply = next((part for part in messages if isinstance(part, Reply)), None)
+        lookup_ids = command == "/emojiid"
+        react_from_reply = not lookup_ids and not arguments and reply is not None
+        if reply is not None and (lookup_ids or react_from_reply):
+            arguments.extend(reply.chain or [])
+
+        reactions = _collect_reactions(
+            arguments, accept_ids=not lookup_ids and not react_from_reply
+        )
+        if not reactions:
+            message = (
+                "没有找到可识别的表情。"
+                if lookup_ids or react_from_reply
+                else "用法：/react 😂"
+            )
+            await event.send(event.plain_result(message))
             return
 
-        if not reactions:
-            await event.send(event.plain_result("用法：/react 😂"))
+        if lookup_ids:
+            rows: list[BaseMessageComponent] = []
+            for row, (emoji_id, part) in enumerate(reactions.items(), start=1):
+                line_end = "\n" if row < len(reactions) else ""
+                rows.extend((part, Plain(f": {emoji_id}{line_end}")))
+            await event.send(event.chain_result(rows))
             return
 
         message_id = reply.id if reply is not None else event.message_obj.message_id
