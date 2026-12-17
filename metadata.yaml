@@ -2,7 +2,7 @@ name: astrbot_plugin_emoji_reaction
 display_name: QQ 表情回应
 author: 0And1Story
 version: "v0.1.0"
-desc: 在 QQ 群聊中用 /react 给消息贴表情。
+desc: 在 QQ 群聊中用 /react 贴表情，用 /emojiid 查询表情 ID。
 repo: https://github.com/0And1Story/astrbot_plugin_emoji_reaction
 support_platforms:
   - aiocqhttp
