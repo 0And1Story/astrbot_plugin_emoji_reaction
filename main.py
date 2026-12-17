@@ -27,15 +27,17 @@ class EmojiReaction(Star):
             return
         event.stop_event()
 
-        emoji_ids = [str(part.id) for part in messages if isinstance(part, Face)]
+        reactions: dict[str, Face | Plain] = {
+            str(part.id): part for part in messages if isinstance(part, Face)
+        }
         if len(words) == 2:
             for token in analyze(words[1]):
                 char = token.chars.rstrip("\ufe0f")
                 # Unicode 表情使用十进制码点，短 ID 会落入 QQ 内置表情的范围。
                 if len(char) == 1 and ord(char) >= 1000:
-                    emoji_ids.append(str(ord(char)))
-        if not emoji_ids:
-            await event.send(event.plain_result("用法：@机器人 /react 😂👍"))
+                    reactions.setdefault(str(ord(char)), Plain(token.chars))
+        if not reactions:
+            await event.send(event.plain_result("用法：/react 😂"))
             return
 
         message_id = next(
@@ -43,8 +45,8 @@ class EmojiReaction(Star):
             event.message_obj.message_id,
         )
         target_id = int(message_id)
-        failed_count = 0
-        for emoji_id in dict.fromkeys(emoji_ids):
+        failed: list[Face | Plain] = []
+        for emoji_id, part in reactions.items():
             try:
                 result = await event.bot.call_action(
                     "set_msg_emoji_like",
@@ -59,7 +61,7 @@ class EmojiReaction(Star):
                 if not isinstance(result, dict) or result.get("result") is not False:
                     continue
                 logger.warning("QQ 拒绝了表情回应，表情 ID %s", emoji_id)
-            failed_count += 1
+            failed.append(part)
 
-        if failed_count:
-            await event.send(event.plain_result(f"有 {failed_count} 个表情未能贴上。"))
+        if failed:
+            await event.send(event.chain_result([*failed, Plain("暂不支持贴表情")]))
